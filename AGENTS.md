@@ -16,9 +16,10 @@ institutions share one deployment; every tenant's data must stay isolated.
   A query without a tenant filter is a data-leak bug, not a style issue.
 - `tenantId` is resolved from the authenticated request context — never from a
   client-supplied request body field.
-- Not implemented yet: no endpoint authenticates, so the current models carry
-  no `tenantId`. This rule applies from the lab that introduces auth onward,
-  and is recorded here so the gap stays a decision rather than an oversight.
+- Half-implemented: the reservation endpoints now authenticate, so a verified
+  subject reaches every handler (§4, Identity and access), but the models
+  still carry no `tenantId` and no query is scoped by one. Adding it is the
+  next step, not a finished rule; `docs/security-audit.md` tracks it as R-5.
 
 ---
 
@@ -38,6 +39,7 @@ needs them. Anything not in this table requires approval first.
 | Config   | `dotenv`                                                                                   |
 | Types    | `@types/node`, `@types/express`                                                            |
 | Tooling  | `typescript` (6.x), `eslint`, `typescript-eslint`, `eslint-config-prettier`, `prettier`    |
+| Security | `eslint-plugin-security`                                                                   |
 | Testing  | `jest`, `ts-jest`, `@types/jest`, `supertest`, `@types/supertest`, `mongodb-memory-server` |
 | E2E      | `@playwright/test`                                                                         |
 
@@ -116,8 +118,8 @@ src/
 ├── controllers/   HTTP request/response handling + status codes
 ├── services/      Business logic (pure, HTTP-agnostic)
 ├── models/        Mongoose schemas + TypeScript interfaces ONLY
-├── middleware/    Cross-cutting concerns (errorHandler.ts, auth, validation)
-├── types/         Shared type definitions
+├── middleware/    Cross-cutting concerns (errorHandler.ts, auth.ts, sanitize.ts)
+├── types/         Shared type definitions, including the Express augmentation
 ├── test/          Test harness: in-memory database setup, fixtures
 ├── **/__tests__/  Test suites, beside the layer they cover
 ├── app.ts         Express assembly; bootstrapApp opens the DB connection
@@ -198,6 +200,29 @@ to Mongoose directly.
 - Never swallow an error silently — no empty `catch {}` blocks.
 - Throw `Error` subclasses, never bare strings or object literals.
 - Unknown errors must not leak stack traces or internal messages to clients.
+
+### Identity and access
+
+- **Identity comes from the token, never from the payload.** `req.auth` is set
+  by `src/middleware/auth.ts` after a signature check and by nothing else. A
+  `userId` in a body or a path is a claim: check it against `req.auth`, or
+  ignore it.
+- **Object-level ownership is checked in the service**, on the row it has
+  already loaded, so there is no second read and no window between the check
+  and the write. Routes guard the identity a request names; services guard the
+  row it reaches.
+- **A new endpoint is authenticated unless it has a reason not to be**, and
+  the reason belongs in `docs/openapi.yaml` as an explicit `security: []`.
+  Forgetting the guard is how S-01 happened.
+- **Validation precedes authorization.** A malformed identity is a 400 from
+  the controller; a well-formed identity that is not the caller's is a 403.
+- **Never report which part of a rejected token was wrong.** Missing,
+  malformed, badly signed and expired all answer the same 401.
+- **Never trust a token's own `alg`.** The verifier states the algorithm it
+  accepts.
+- **Key-shaped input is refused at the edge.** `src/middleware/sanitize.ts`
+  rejects `$` and `.` in any key before a handler sees the request; do not
+  re-implement that check per endpoint, and do not strip silently instead.
 
 ### No escape hatches
 
@@ -373,6 +398,14 @@ src/routes/__tests__/          Supertest integration tests, one per router
   run rather than a review.
 - A bug fix lands with the test that fails without it.
 
+### Security tests
+
+A patch that closes an access-control or injection hole lands with the test
+that fails without it. `src/routes/__tests__/reservation.routes.test.ts` holds
+the 401 and 403 cases, `src/middleware/__tests__/sanitize.test.ts` the
+operator and prototype keys, and `src/services/__tests__/auth.service.test.ts`
+the forged, re-signed and expired tokens.
+
 ### End-to-end tests
 
 Playwright drives the real client against the real API. `npm run test:e2e`
@@ -468,6 +501,11 @@ Then verify **all** of the following:
     a human review of its diff (§8).
 15. `npm run test:e2e` passes, and any new user journey has a scenario in
     `e2e/scenarios/reservation.feature` before it has a spec (§8).
+16. `npm audit --omit=dev` reports nothing, `npm audit` reports no high or
+    critical advisory, and `npm run lint` is clean at `--max-warnings 0`.
+17. Every endpoint added or changed either requires a bearer token and checks
+    ownership, or says in `docs/openapi.yaml` why it is public (§4, Identity
+    and access).
 
 If a rule was intentionally bent, say so explicitly in your response and
 explain why. Do not report success while a constraint is silently violated.

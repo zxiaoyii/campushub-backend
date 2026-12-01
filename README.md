@@ -22,7 +22,7 @@ docker run -d --name campushub-mongo -p 27017:27017 \
 
 ```bash
 npm ci
-cp .env-example .env   # optional — the defaults work for a local MongoDB
+cp .env-example .env   # optional in development; JWT_SECRET is required in production
 npm run seed           # loads the resource catalogue; required before booking
 npm run dev
 ```
@@ -51,14 +51,19 @@ The server listens on <http://localhost:3000> and mounts every route under
 `docs/openapi.yaml` is the authoritative contract; the table below summarizes
 it.
 
-| Method | Path                                | Success | Errors        |
-| ------ | ----------------------------------- | ------- | ------------- |
-| GET    | `/api/v1/health`                    | 200     | —             |
-| GET    | `/api/v1/resources`                 | 200     | 400           |
-| POST   | `/api/v1/reservations`              | 201     | 400, 404, 409 |
-| GET    | `/api/v1/reservations/user/{id}`    | 200     | 400           |
-| PATCH  | `/api/v1/reservations/{id}/confirm` | 200     | 400, 404, 409 |
-| PATCH  | `/api/v1/reservations/{id}/cancel`  | 200     | 400, 404, 409 |
+| Method | Path                                | Auth | Success | Errors                  |
+| ------ | ----------------------------------- | ---- | ------- | ----------------------- |
+| GET    | `/api/v1/health`                    | —    | 200     | —                       |
+| POST   | `/api/v1/auth/token`                | —    | 201     | 400                     |
+| GET    | `/api/v1/resources`                 | —    | 200     | 400                     |
+| POST   | `/api/v1/reservations`              | yes  | 201     | 400, 401, 403, 404, 409 |
+| GET    | `/api/v1/reservations/user/{id}`    | yes  | 200     | 400, 401, 403           |
+| PATCH  | `/api/v1/reservations/{id}/confirm` | yes  | 200     | 400, 401, 403, 404, 409 |
+| PATCH  | `/api/v1/reservations/{id}/cancel`  | yes  | 200     | 400, 401, 403, 404, 409 |
+
+Every reservation endpoint needs `Authorization: Bearer <token>` from
+`POST /auth/token`, and acts only on the student that token names. See
+[Security](#security).
 
 `GET /resources` accepts `?type=` and `?isAvailable=`. `type` is a non-empty
 string rather than an enum: an unrecognised type matches nothing (`200 []`),
@@ -84,25 +89,44 @@ Resource ids are MongoDB ObjectIds assigned by `npm run seed`, so take one from
 the list rather than hardcoding it.
 
 ```bash
-curl -i http://localhost:3000/api/v1/health
-curl -i "http://localhost:3000/api/v1/resources"
-curl -i "http://localhost:3000/api/v1/resources?type=ROOM"
+API=http://localhost:3000/api/v1
 
-RID=$(curl -s "http://localhost:3000/api/v1/resources?type=ROOM" \
+curl -i $API/health
+curl -i "$API/resources"
+curl -i "$API/resources?type=ROOM"
+
+RID=$(curl -s "$API/resources?type=ROOM" \
   | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['id'])")
 
-# Create a reservation -> 201
-curl -i -X POST http://localhost:3000/api/v1/reservations \
+# A session for the student making the bookings
+TOKEN=$(curl -s -X POST $API/auth/token \
   -H "Content-Type: application/json" \
+  -d '{"userId":"user-456"}' \
+  | python3 -c "import json,sys;print(json.load(sys.stdin)['token'])")
+
+# Create a reservation -> 201
+curl -i -X POST $API/reservations \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
   -d "{\"resourceId\":\"$RID\",\"userId\":\"user-456\",\"startTime\":\"2026-10-01T10:00:00Z\",\"endTime\":\"2026-10-01T11:00:00Z\"}"
 
-# Same resource, overlapping slot -> 409 DOUBLE_BOOKING
-curl -i -X POST http://localhost:3000/api/v1/reservations \
+# Same resource, overlapping slot, as a second student -> 409 DOUBLE_BOOKING
+OTHER=$(curl -s -X POST $API/auth/token \
   -H "Content-Type: application/json" \
+  -d '{"userId":"user-789"}' \
+  | python3 -c "import json,sys;print(json.load(sys.stdin)['token'])")
+
+curl -i -X POST $API/reservations \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OTHER" \
   -d "{\"resourceId\":\"$RID\",\"userId\":\"user-789\",\"startTime\":\"2026-10-01T10:30:00Z\",\"endTime\":\"2026-10-01T11:30:00Z\"}"
 
-# That user's active reservations
-curl -i http://localhost:3000/api/v1/reservations/user/user-456
+# That student's active reservations
+curl -i $API/reservations/user/user-456 -H "Authorization: Bearer $TOKEN"
+
+# The same list without a token -> 401, and as the other student -> 403
+curl -i $API/reservations/user/user-456
+curl -i $API/reservations/user/user-456 -H "Authorization: Bearer $OTHER"
 ```
 
 The seed loads four resources: two ROOM, one EQUIPMENT, and one LAB marked
@@ -160,6 +184,49 @@ Two defects surfaced while writing them, both fixed:
   check-then-write and would need a transaction to close.
 - A syntactically broken request body was reported as `500`. The error
   middleware now maps a 4xx from `express.json()` to a contract-shaped `400`.
+
+## Security
+
+Every reservation endpoint is authenticated, and acts only on the student the
+token names.
+
+```bash
+TOKEN=$(curl -s -X POST $API/auth/token -H "Content-Type: application/json" \
+  -d '{"userId":"user-456"}' | python3 -c "import json,sys;print(json.load(sys.stdin)['token'])")
+```
+
+`POST /auth/token` returns a compact JWT signed HS256 with `JWT_SECRET`;
+`src/middleware/auth.ts` verifies it and refuses a request that names another
+student, and `src/services/reservation.service.ts` refuses one that reaches
+another student's row. The verifier reads the algorithm from its own
+expectation rather than from the token, compares signatures with
+`timingSafeEqual`, and answers every kind of bad token with the same 401.
+
+The token endpoint is a stand-in for the campus identity provider: it
+establishes which identity a caller speaks as and does not prove it. What the
+API relies on is the signature, which only the server can produce.
+`docs/security-audit.md` records that as the top residual risk.
+
+`src/middleware/sanitize.ts` runs before every router and refuses any request
+whose body or query carries a key containing `$` or `.`, or naming a
+prototype, so a Mongo operator or a `__proto__` entry cannot reach a handler
+at all.
+
+`JWT_SECRET` is required when `NODE_ENV=production` and the server will not
+start without it. In development a random key is generated per process, so
+restarting invalidates outstanding tokens.
+
+Two scans run over the repository:
+
+```bash
+npm audit --omit=dev     # what the server ships: zero advisories
+npm run lint             # ESLint, including eslint-plugin-security
+```
+
+`npm run lint` runs with `--max-warnings 0`, so a security warning fails the
+command. The audit itself, its findings and what is still open are in
+[`docs/security-audit.md`](docs/security-audit.md); the raw scan output is in
+[`docs/security-scan-results.md`](docs/security-scan-results.md).
 
 ## End-to-end tests
 
@@ -266,7 +333,10 @@ e2e/
 ├── scenarios/       Gherkin acceptance criteria
 ├── reservation.spec.ts  The Playwright transcription of those scenarios
 └── support/         Shared locators and the throwaway stack launcher
-docs/openapi.yaml   Authoritative API contract
+docs/
+├── openapi.yaml           Authoritative API contract
+├── security-audit.md      Threat model, findings and residual risks
+└── security-scan-results.md  Raw output of the dependency and static scans
 shared/contract.ts  Types crossing the HTTP boundary, imported by both sides
 src/
 ├── config/         Environment loading and validation
@@ -274,8 +344,8 @@ src/
 ├── controllers/    Request/response handling and status codes
 ├── services/       Business logic, HTTP-agnostic
 ├── models/         Mongoose schemas and document interfaces
-├── middleware/     Centralized error handling
-├── types/          Server-only types (domain errors, health)
+├── middleware/     Error handling, bearer-token auth, payload sanitizing
+├── types/          Server-only types (domain errors, identity, health)
 ├── app.ts          Express assembly; bootstrapApp opens the DB connection
 ├── server.ts       Process bootstrap (listen, signals)
 └── seed.ts         Resource catalogue loader
