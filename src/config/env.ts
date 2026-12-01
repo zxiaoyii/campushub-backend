@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import process from 'node:process';
 import { config as loadDotenv } from 'dotenv';
 
@@ -11,11 +12,16 @@ export interface AppConfig {
   readonly apiPrefix: string;
   readonly mongoUri: string;
   readonly mongoTimeoutMs: number;
+  /** HMAC key the API signs and verifies bearer tokens with. */
+  readonly jwtSecret: string;
+  readonly jwtTtlSeconds: number;
 }
 
 const DEFAULT_PORT = 3000;
 const DEFAULT_MONGO_URI = 'mongodb://127.0.0.1:27017/campushub';
 const DEFAULT_MONGO_TIMEOUT_MS = 5000;
+const MIN_JWT_SECRET_LENGTH = 32;
+const DEFAULT_JWT_TTL_SECONDS = 3600;
 const API_PREFIX = '/api/v1';
 const NODE_ENVS: readonly NodeEnv[] = ['development', 'test', 'production'];
 
@@ -61,13 +67,42 @@ function parseMongoUri(raw: string | undefined): string {
   return uri;
 }
 
+/**
+ * The signing key for bearer tokens. A deployment must supply it: a secret
+ * that changes on restart would sign tokens the next process cannot verify,
+ * and one committed to the repository is no secret at all. Outside production
+ * a random key is generated so `npm run dev` and the test suites need no
+ * setup — tokens then live only as long as the process does, which is said
+ * out loud in docs/security-audit.md rather than left to be discovered.
+ */
+function parseJwtSecret(raw: string | undefined, nodeEnv: NodeEnv): string {
+  const configured = raw?.trim() ?? '';
+
+  if (configured.length === 0) {
+    if (nodeEnv === 'production') {
+      throw new Error('JWT_SECRET is required when NODE_ENV is production.');
+    }
+    return randomBytes(MIN_JWT_SECRET_LENGTH).toString('hex');
+  }
+
+  if (configured.length < MIN_JWT_SECRET_LENGTH) {
+    throw new Error(
+      `JWT_SECRET must be at least ${String(MIN_JWT_SECRET_LENGTH)} characters.`,
+    );
+  }
+  return configured;
+}
+
 function loadConfig(): AppConfig {
+  const nodeEnv = parseNodeEnv(process.env['NODE_ENV']);
   return {
-    nodeEnv: parseNodeEnv(process.env['NODE_ENV']),
+    nodeEnv,
     port: parsePort(process.env['PORT']),
     apiPrefix: API_PREFIX,
     mongoUri: parseMongoUri(process.env['MONGODB_URI']),
     mongoTimeoutMs: DEFAULT_MONGO_TIMEOUT_MS,
+    jwtSecret: parseJwtSecret(process.env['JWT_SECRET'], nodeEnv),
+    jwtTtlSeconds: DEFAULT_JWT_TTL_SECONDS,
   };
 }
 

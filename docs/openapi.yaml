@@ -19,19 +19,52 @@ servers:
   - url: http://localhost:3000/api/v1
     description: Local development server
 
-# No endpoint requires authentication yet. This is stated explicitly rather
-# than left unsaid, so the gap is a recorded decision instead of an oversight.
-# When auth lands, tenantId moves into the token and this becomes
-# `- bearerAuth: []`.
+# Public by default; the reservation operations opt in to bearerAuth one by
+# one, so adding an endpoint cannot make it authenticated by accident and a
+# reader sees the requirement on the operation itself.
 security: []
 
 tags:
+  - name: Sessions
+    description: Bearer tokens the reservation operations are called with.
   - name: Resources
     description: Bookable campus resources.
   - name: Reservations
     description: Time-slotted reservations made against a resource.
 
 paths:
+  /auth/token:
+    post:
+      tags: [Sessions]
+      summary: Issue a bearer token for a student id
+      description: |
+        Returns a signed token naming the given student. Every reservation
+        operation requires it, and the API trusts the signature rather than
+        anything the caller says about themselves.
+
+        This endpoint is a development stand-in for the campus identity
+        provider: it establishes which identity a caller speaks as, and does
+        not prove it. docs/security-audit.md records that as the top residual
+        risk and describes the replacement.
+      operationId: issueToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '201':
+          description: The issued token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /resources:
     get:
       tags: [Resources]
@@ -89,6 +122,8 @@ paths:
         existing reservation for the same resource that is still active
         (PENDING or CONFIRMED); cancelled reservations free their slot.
       operationId: createReservation
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -104,6 +139,10 @@ paths:
                 $ref: '#/components/schemas/Reservation'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           description: The referenced resource does not exist.
           content:
@@ -134,6 +173,8 @@ paths:
         time slot for other bookings. Only PENDING or CONFIRMED reservations
         can be cancelled.
       operationId: cancelReservation
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/ReservationId'
       responses:
@@ -145,6 +186,10 @@ paths:
                 $ref: '#/components/schemas/Reservation'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/ReservationNotFound'
         '409':
@@ -167,6 +212,8 @@ paths:
         Moves a PENDING reservation to CONFIRMED. The slot stays occupied
         either way; this records that the booking was approved.
       operationId: confirmReservation
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/ReservationId'
       responses:
@@ -178,6 +225,10 @@ paths:
                 $ref: '#/components/schemas/Reservation'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/ReservationNotFound'
         '409':
@@ -200,6 +251,8 @@ paths:
         Returns the reservations belonging to one user that are still active,
         meaning PENDING or CONFIRMED. Cancelled reservations are omitted.
       operationId: listUserReservations
+      security:
+        - bearerAuth: []
       parameters:
         - name: userId
           in: path
@@ -220,10 +273,24 @@ paths:
                   $ref: '#/components/schemas/Reservation'
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        A token from POST /auth/token, sent as `Authorization: Bearer <token>`.
+        Signed HS256 with the server's key; the claim that matters is `sub`,
+        the student id every ownership check is made against.
+
   parameters:
     ReservationId:
       name: reservationId
@@ -245,6 +312,30 @@ components:
           example:
             code: RESERVATION_NOT_FOUND
             message: Reservation "68e1f0a7c3b4d5e6f7a8b9c1" does not exist.
+
+    Unauthenticated:
+      description: |
+        No usable bearer token. A missing header, a malformed token, a bad
+        signature and an expired one all answer the same way on purpose.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNAUTHENTICATED
+            message: The bearer token is missing or invalid.
+
+    Forbidden:
+      description: |
+        The caller is authenticated, but the reservation or the student id
+        named in the request belongs to someone else.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: FORBIDDEN
+            message: This reservation belongs to another student.
 
     ValidationError:
       description: The request was malformed.
@@ -369,6 +460,40 @@ components:
           example: '2026-10-01T11:00:00Z'
         status:
           $ref: '#/components/schemas/ReservationStatus'
+
+    TokenRequest:
+      type: object
+      description: The student id a session is requested for.
+      additionalProperties: false
+      required: [userId]
+      properties:
+        userId:
+          type: string
+          minLength: 1
+          description: Identifier of the student the token will name.
+          example: user-456
+
+    TokenResponse:
+      type: object
+      description: A signed bearer token and how long it remains valid.
+      additionalProperties: false
+      required: [token, userId, expiresInSeconds]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: Compact JWT, signed HS256 by this server.
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTQ1NiJ9.sig
+        userId:
+          type: string
+          minLength: 1
+          description: The student id the token names, echoed back.
+          example: user-456
+        expiresInSeconds:
+          type: integer
+          minimum: 1
+          description: Lifetime of the token from the moment it was issued.
+          example: 3600
 
     ErrorResponse:
       type: object

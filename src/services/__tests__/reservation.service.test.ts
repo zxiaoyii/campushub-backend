@@ -8,6 +8,9 @@ import {
 import { MISSING_OBJECT_ID, seedResource } from '../../test/factories.ts';
 import type { ReservationCreate } from '../../../shared/contract.ts';
 
+/** Who the fixtures below book as; cancel and confirm are called as them. */
+const OWNER = 'user-456';
+
 /** 10:00–11:00 UTC on a fixed day. Every window below is relative to this. */
 const START = '2026-10-01T10:00:00.000Z';
 const END = '2026-10-01T11:00:00.000Z';
@@ -18,7 +21,7 @@ function booking(
 ): ReservationCreate {
   return {
     resourceId,
-    userId: 'user-456',
+    userId: OWNER,
     startTime: START,
     endTime: END,
     ...overrides,
@@ -158,7 +161,7 @@ describe('createReservation — overlap detection', () => {
 
   it('still blocks the slot once the reservation is CONFIRMED', async (): Promise<void> => {
     const [existing] = await listActiveReservationsForUser('user-456');
-    await confirmReservation(existing?.id ?? '');
+    await confirmReservation(existing?.id ?? '', OWNER);
 
     await expect(
       createReservation(booking(resourceId, { userId: 'user-789' })),
@@ -167,7 +170,7 @@ describe('createReservation — overlap detection', () => {
 
   it('frees the slot once the reservation is CANCELLED', async (): Promise<void> => {
     const [existing] = await listActiveReservationsForUser('user-456');
-    await cancelReservation(existing?.id ?? '');
+    await cancelReservation(existing?.id ?? '', OWNER);
 
     await expect(
       createReservation(booking(resourceId, { userId: 'user-789' })),
@@ -316,7 +319,7 @@ describe('listActiveReservationsForUser', () => {
   it('omits cancelled reservations', async (): Promise<void> => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
-    await cancelReservation(created.id);
+    await cancelReservation(created.id, OWNER);
 
     expect(await listActiveReservationsForUser('user-456')).toEqual([]);
   });
@@ -331,7 +334,7 @@ describe('cancelReservation', () => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
 
-    await expect(cancelReservation(created.id)).resolves.toMatchObject({
+    await expect(cancelReservation(created.id, OWNER)).resolves.toMatchObject({
       id: created.id,
       status: 'CANCELLED',
     });
@@ -340,9 +343,9 @@ describe('cancelReservation', () => {
   it('cancels a CONFIRMED reservation too', async (): Promise<void> => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
-    await confirmReservation(created.id);
+    await confirmReservation(created.id, OWNER);
 
-    await expect(cancelReservation(created.id)).resolves.toMatchObject({
+    await expect(cancelReservation(created.id, OWNER)).resolves.toMatchObject({
       status: 'CANCELLED',
     });
   });
@@ -350,22 +353,24 @@ describe('cancelReservation', () => {
   it('rejects a second cancellation', async (): Promise<void> => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
-    await cancelReservation(created.id);
+    await cancelReservation(created.id, OWNER);
 
-    await expect(cancelReservation(created.id)).rejects.toMatchObject({
+    await expect(cancelReservation(created.id, OWNER)).rejects.toMatchObject({
       statusCode: 409,
       code: 'RESERVATION_NOT_ACTIVE',
     });
   });
 
   it('rejects a malformed id', async (): Promise<void> => {
-    await expect(cancelReservation('nope')).rejects.toMatchObject({
+    await expect(cancelReservation('nope', OWNER)).rejects.toMatchObject({
       statusCode: 400,
     });
   });
 
   it('reports an unknown id as 404', async (): Promise<void> => {
-    await expect(cancelReservation(MISSING_OBJECT_ID)).rejects.toMatchObject({
+    await expect(
+      cancelReservation(MISSING_OBJECT_ID, OWNER),
+    ).rejects.toMatchObject({
       statusCode: 404,
       code: 'RESERVATION_NOT_FOUND',
     });
@@ -377,7 +382,7 @@ describe('confirmReservation', () => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
 
-    await expect(confirmReservation(created.id)).resolves.toMatchObject({
+    await expect(confirmReservation(created.id, OWNER)).resolves.toMatchObject({
       status: 'CONFIRMED',
     });
   });
@@ -385,9 +390,9 @@ describe('confirmReservation', () => {
   it('rejects confirming the same reservation twice', async (): Promise<void> => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
-    await confirmReservation(created.id);
+    await confirmReservation(created.id, OWNER);
 
-    await expect(confirmReservation(created.id)).rejects.toMatchObject({
+    await expect(confirmReservation(created.id, OWNER)).rejects.toMatchObject({
       statusCode: 409,
       code: 'RESERVATION_NOT_PENDING',
     });
@@ -396,23 +401,64 @@ describe('confirmReservation', () => {
   it('refuses to confirm a cancelled reservation', async (): Promise<void> => {
     const resourceId = await seedResource();
     const created = await createReservation(booking(resourceId));
-    await cancelReservation(created.id);
+    await cancelReservation(created.id, OWNER);
 
-    await expect(confirmReservation(created.id)).rejects.toMatchObject({
+    await expect(confirmReservation(created.id, OWNER)).rejects.toMatchObject({
       code: 'RESERVATION_NOT_PENDING',
     });
   });
 
   it('rejects a malformed id', async (): Promise<void> => {
-    await expect(confirmReservation('nope')).rejects.toMatchObject({
+    await expect(confirmReservation('nope', OWNER)).rejects.toMatchObject({
       statusCode: 400,
     });
   });
 
   it('reports an unknown id as 404', async (): Promise<void> => {
-    await expect(confirmReservation(MISSING_OBJECT_ID)).rejects.toMatchObject({
+    await expect(
+      confirmReservation(MISSING_OBJECT_ID, OWNER),
+    ).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+});
+
+describe('ownership of a reservation', () => {
+  it('refuses to cancel a reservation belonging to someone else', async (): Promise<void> => {
+    const resourceId = await seedResource();
+    const created = await createReservation(booking(resourceId));
+
+    await expect(
+      cancelReservation(created.id, 'user-789'),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+
+    // Refused, not quietly applied: the row is untouched.
+    expect(await listActiveReservationsForUser(OWNER)).toMatchObject([
+      { id: created.id, status: 'PENDING' },
+    ]);
+  });
+
+  it('refuses to confirm a reservation belonging to someone else', async (): Promise<void> => {
+    const resourceId = await seedResource();
+    const created = await createReservation(booking(resourceId));
+
+    await expect(
+      confirmReservation(created.id, 'user-789'),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+  });
+
+  // Ownership is checked after existence, so a caller cannot use the status
+  // code to learn which ids exist beyond the one they already hold.
+  it('reports a missing reservation as 404 even for the wrong caller', async (): Promise<void> => {
+    await expect(
+      cancelReservation(MISSING_OBJECT_ID, 'user-789'),
+    ).rejects.toMatchObject({ statusCode: 404 });
   });
 });
 

@@ -27,6 +27,31 @@ export class ValidationError extends DomainError {
   }
 }
 
+/**
+ * 401 — the caller presented no usable identity. Deliberately uniform: a
+ * missing token, a malformed one, a bad signature and an expired one all
+ * answer the same way, so the response cannot be used to probe which part of
+ * a forged token was wrong.
+ */
+export class UnauthenticatedError extends DomainError {
+  public readonly statusCode: number = 401;
+  public readonly code: string = 'UNAUTHENTICATED';
+
+  public constructor(message: string) {
+    super(message);
+  }
+}
+
+/** 403 — the caller is known, but the object is not theirs. */
+export class ForbiddenError extends DomainError {
+  public readonly statusCode: number = 403;
+  public readonly code: string = 'FORBIDDEN';
+
+  public constructor(message: string) {
+    super(message);
+  }
+}
+
 /** 404 — the referenced entity does not exist. */
 export class NotFoundError extends DomainError {
   public readonly statusCode: number = 404;

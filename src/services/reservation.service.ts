@@ -6,6 +6,7 @@ import {
 import { ResourceModel } from '../models/Resource.model.ts';
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
 } from '../types/domain-error.ts';
@@ -152,13 +153,32 @@ async function loadReservation(
 }
 
 /**
+ * Object-level authorization (OWASP A01). Enforced here, on the row that is
+ * about to be written, rather than in middleware that would have to load it a
+ * second time and leave a window between the check and the update.
+ *
+ * A reservation that exists but belongs to someone else answers 403 rather
+ * than 404. That admits the id exists; reservation ids are server-assigned
+ * ObjectIds, and a caller who already holds one learns nothing further from
+ * the distinction, while a student who mistypes their own id gets an answer
+ * they can act on.
+ */
+function assertOwnedBy(reservation: IReservation, callerId: string): void {
+  if (reservation.userId !== callerId) {
+    throw new ForbiddenError('This reservation belongs to another student.');
+  }
+}
+
+/**
  * Moves a reservation to CANCELLED. The slot is freed as a side effect: the
  * overlap check only looks at PENDING and CONFIRMED rows.
  */
 export async function cancelReservation(
   reservationId: string,
+  callerId: string,
 ): Promise<Reservation> {
   const reservation = await loadReservation(reservationId);
+  assertOwnedBy(reservation, callerId);
 
   if (reservation.status === 'CANCELLED') {
     throw new ConflictError(
@@ -176,8 +196,10 @@ export async function cancelReservation(
 /** Moves a PENDING reservation to CONFIRMED. The slot stays occupied. */
 export async function confirmReservation(
   reservationId: string,
+  callerId: string,
 ): Promise<Reservation> {
   const reservation = await loadReservation(reservationId);
+  assertOwnedBy(reservation, callerId);
 
   if (reservation.status !== 'PENDING') {
     throw new ConflictError(

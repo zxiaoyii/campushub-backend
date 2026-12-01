@@ -60,6 +60,22 @@ export interface ReservationCreate {
 }
 
 /**
+ * components/schemas/TokenRequest — the student id a session is requested for.
+ * The issuer is a development stand-in for the campus identity provider: it
+ * establishes which identity the caller speaks as, and does not prove it.
+ */
+export interface TokenRequest {
+  readonly userId: string;
+}
+
+/** components/schemas/TokenResponse — a signed bearer token and its lifetime. */
+export interface TokenResponse {
+  readonly token: string;
+  readonly userId: string;
+  readonly expiresInSeconds: number;
+}
+
+/**
  * components/schemas/ErrorResponse — flat { code, message }. Every error the
  * API emits uses this shape, and the client parses exactly this shape.
  */

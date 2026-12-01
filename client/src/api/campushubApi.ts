@@ -1,3 +1,4 @@
+import { authorizationFor, forgetSession } from './session';
 import type {
   ErrorResponse,
   Reservation,
@@ -49,14 +50,44 @@ function isErrorResponse(value: unknown): value is ErrorResponse {
   );
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * Sends one request. `asUser` makes it an authenticated one: the token is
+ * fetched and cached by session.ts, and a 401 is retried once with a fresh
+ * one, because an expired token is the expected outcome of leaving a tab
+ * open, not an error the student should have to read.
+ */
+async function send(
+  path: string,
+  init: RequestInit | undefined,
+  asUser: string | undefined,
+  retryOn401: boolean,
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (asUser !== undefined) {
+    headers['Authorization'] = await authorizationFor(asUser);
+  }
+
+  const response = await fetch(`${BASE_URL}${path}`, { ...init, headers });
+
+  if (response.status === 401 && asUser !== undefined && retryOn401) {
+    forgetSession();
+    return send(path, init, asUser, false);
+  }
+
+  return response;
+}
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  asUser?: string,
+): Promise<T> {
   let response: Response;
 
   try {
-    response = await fetch(`${BASE_URL}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
-      ...init,
-    });
+    response = await send(path, init, asUser, true);
   } catch {
     throw new ApiError(
       0,
@@ -89,21 +120,29 @@ export function fetchResources(type?: string): Promise<Resource[]> {
 export function createReservation(
   payload: ReservationCreate,
 ): Promise<Reservation> {
-  return request<Reservation>('/reservations', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return request<Reservation>(
+    '/reservations',
+    { method: 'POST', body: JSON.stringify(payload) },
+    payload.userId,
+  );
 }
 
 export function fetchUserReservations(userId: string): Promise<Reservation[]> {
   return request<Reservation[]>(
     `/reservations/user/${encodeURIComponent(userId)}`,
+    undefined,
+    userId,
   );
 }
 
-export function cancelReservation(reservationId: string): Promise<Reservation> {
+/** `userId` is the student the request is made as, not a field in the body. */
+export function cancelReservation(
+  reservationId: string,
+  userId: string,
+): Promise<Reservation> {
   return request<Reservation>(
     `/reservations/${encodeURIComponent(reservationId)}/cancel`,
     { method: 'PATCH' },
+    userId,
   );
 }

@@ -59,7 +59,7 @@ export function useUserReservations(
         setCancellingId(reservationId);
         setError(null);
         try {
-          await cancelReservation(reservationId);
+          await cancelReservation(reservationId, userId.trim());
           await load();
         } catch (caught: unknown) {
           setError(describeApiError(caught, 'Could not cancel that booking.'));
@@ -69,7 +69,7 @@ export function useUserReservations(
       };
       void run();
     },
-    [load],
+    [load, userId],
   );
 
   return {
