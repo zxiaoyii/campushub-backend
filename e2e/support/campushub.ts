@@ -28,7 +28,9 @@ export function bookingsPanel(page: Page): Locator {
 }
 
 export function resourceCard(page: Page, name: string): Locator {
-  return resourcesPanel(page).getByRole('button', { name: new RegExp(name) });
+  // A name match is a substring match by default, so no regular expression is
+  // built from the argument.
+  return resourcesPanel(page).getByRole('button', { name });
 }
 
 /** Opens the page as a given student. The id scopes "My bookings" to one test. */

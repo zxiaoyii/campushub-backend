@@ -5,6 +5,7 @@
 // Purpose: turn the prose rules in AGENTS.md into checks a machine enforces.
 // Each block below cites the section it implements.
 import tseslint from 'typescript-eslint';
+import security from 'eslint-plugin-security';
 import prettierConfig from 'eslint-config-prettier';
 
 /** Layer boundaries from AGENTS.md §3: routes -> controllers -> services -> models. */
@@ -80,6 +81,23 @@ export default tseslint.config(
   },
 
   ...tseslint.configs.recommendedTypeChecked,
+
+  // §4 Security: the static checks from Lab 10's audit. The plugin is
+  // heuristic, so it is configured where its defaults do not fit this
+  // codebase, not silenced file by file.
+  security.configs.recommended,
+
+  {
+    rules: {
+      // detect-object-injection fires on every computed member access, which
+      // here is always a read from a Record<string, unknown> with a key from
+      // a literal union, under noUncheckedIndexedAccess. The risk it stands in
+      // for — an attacker-chosen key reaching a query or a prototype — is
+      // handled at the edge by src/middleware/sanitize.ts, which rejects
+      // operator and prototype keys before a handler sees the request.
+      'security/detect-object-injection': 'off',
+    },
+  },
 
   {
     languageOptions: {
