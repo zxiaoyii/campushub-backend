@@ -1,0 +1,49 @@
+# The whole stack, as it runs in production: one container serving the API and
+# the built client, and one MongoDB.
+#
+# Nothing here carries a secret. JWT_SECRET must come from the environment or
+# from an untracked .env file beside this one, and compose refuses to start
+# without it rather than inventing a default.
+
+services:
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping")']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  api:
+    build: .
+    restart: unless-stopped
+    ports:
+      - '${PORT:-3000}:3000'
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      MONGODB_URI: mongodb://mongo:27017/campushub
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set; see .env-example}
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # One-shot catalogue loader: docker compose run --rm seed
+  seed:
+    build: .
+    profiles: [tools]
+    command: ['node', 'dist/src/seed.js']
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/campushub
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set; see .env-example}
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo-data:

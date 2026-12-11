@@ -453,7 +453,28 @@ request.
 
 ---
 
-## 9. Git & Commit Formatting
+## 9. Deployment & the Container
+
+`Dockerfile` builds one image that serves the API and the built client;
+`docker-compose.yml` runs it beside MongoDB; `render.yaml` describes the same
+image as a hosted service. `docs/deployment.md` is the procedure.
+
+- **No secret enters the image.** `.dockerignore` excludes `.env`, the
+  Dockerfile copies no environment file, and Compose refuses to start without
+  `JWT_SECRET` rather than defaulting it. A generated value belongs to the
+  host, not to this repository.
+- **Dev dependencies do not ship.** The build stage compiles; the runtime
+  stage installs with `--omit=dev` and runs as the image's unprivileged user.
+- **The client is served by `app.ts`, not by a second process.** One origin,
+  so there is no CORS configuration to get wrong. When no client has been
+  built the static mount simply matches nothing and the API's 404 answers —
+  do not add a filesystem probe at startup to decide.
+- Any new environment variable is parsed in `src/config/env.ts`, added to
+  `.env-example`, and listed in the README's variable table (§4).
+
+---
+
+## 10. Git & Commit Formatting
 
 - Commit messages follow Conventional Commits:
   `feat|fix|chore|refactor|docs|test(scope): summary`
@@ -466,7 +487,7 @@ request.
 
 ---
 
-## 10. Definition of Done
+## 11. Definition of Done
 
 Run `npm run typecheck && npm run lint && npm run format:check && npm test`
 first. Most of

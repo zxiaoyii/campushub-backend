@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
 import process from 'node:process';
 import { config as loadDotenv } from 'dotenv';
 
@@ -15,6 +16,8 @@ export interface AppConfig {
   /** HMAC key the API signs and verifies bearer tokens with. */
   readonly jwtSecret: string;
   readonly jwtTtlSeconds: number;
+  /** Where the built client lives, when one has been built. */
+  readonly clientDistDir: string;
 }
 
 const DEFAULT_PORT = 3000;
@@ -22,6 +25,7 @@ const DEFAULT_MONGO_URI = 'mongodb://127.0.0.1:27017/campushub';
 const DEFAULT_MONGO_TIMEOUT_MS = 5000;
 const MIN_JWT_SECRET_LENGTH = 32;
 const DEFAULT_JWT_TTL_SECONDS = 3600;
+const DEFAULT_CLIENT_DIST_DIR = 'client/dist';
 const API_PREFIX = '/api/v1';
 const NODE_ENVS: readonly NodeEnv[] = ['development', 'test', 'production'];
 
@@ -103,6 +107,15 @@ function loadConfig(): AppConfig {
     mongoTimeoutMs: DEFAULT_MONGO_TIMEOUT_MS,
     jwtSecret: parseJwtSecret(process.env['JWT_SECRET'], nodeEnv),
     jwtTtlSeconds: DEFAULT_JWT_TTL_SECONDS,
+    // Resolved against the working directory, which is the repository root in
+    // development and /app in the container, so one default covers both.
+    clientDistDir: resolve(
+      process.cwd(),
+      process.env['CLIENT_DIST_DIR']?.trim() === undefined ||
+        process.env['CLIENT_DIST_DIR']?.trim() === ''
+        ? DEFAULT_CLIENT_DIST_DIR
+        : process.env['CLIENT_DIST_DIR'].trim(),
+    ),
   };
 }
 
