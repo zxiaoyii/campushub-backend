@@ -1,50 +1,172 @@
-# CampusHub Backend
+# CampusHub
 
-Multi-tenant campus resource management API — CS 5500 semester project.
+Campus resource reservation for a university: students browse rooms,
+equipment and labs, book a time slot, and cancel their own bookings. Two
+students cannot hold the same resource for overlapping times, and the API
+enforces that at the database rather than hoping the check wins the race.
 
-TypeScript · Node.js · Express · MongoDB (Mongoose) · React
+TypeScript · Node.js 25 · Express 5 · MongoDB (Mongoose) · React 19 · Vite ·
+Jest · Playwright · Docker · GitHub Actions
 
-## Requirements
+Built over twelve weeks of CS 5500 as an agent-driven project: the code was
+written by an AI coding agent under the rules in [`AGENTS.md`](AGENTS.md), and
+reviewed, corrected and verified by a person. How that steering went, and what
+it cost, is audited in
+[`docs/prompt-trajectory-report.md`](docs/prompt-trajectory-report.md).
 
-- Node.js >= 24.21.0
-- npm >= 11.19.1
-- MongoDB reachable at `MONGODB_URI` (defaults to
-  `mongodb://127.0.0.1:27017/campushub`)
+## Live system
 
-The quickest local database, if you have Docker:
+| What            | Where                                 |
+| --------------- | ------------------------------------- |
+| Application     | _not deployed — see Deployment below_ |
+| API health      | _not deployed_                        |
+| Screencast (5m) | _link pending_                        |
 
-```bash
-docker run -d --name campushub-mongo -p 27017:27017 \
-  -v campushub-mongo-data:/data/db mongo:8
+## Architecture
+
+One Express process serves the JSON API and, in production, the built React
+bundle, so there is a single origin and no CORS configuration. State lives in
+MongoDB.
+
+```mermaid
+flowchart TB
+    subgraph browser["Browser"]
+        UI["components/"]
+        HOOKS["hooks/"]
+        CAPI["api/campushubApi.ts"]
+        UI --> HOOKS
+        HOOKS --> CAPI
+    end
+
+    subgraph server["Express 5 process"]
+        MW["middleware: sanitize then auth"]
+        R["routes/"]
+        C["controllers/"]
+        S["services/"]
+        M["models/"]
+        MW --> R
+        R --> C
+        C --> S
+        S --> M
+    end
+
+    DB[("MongoDB")]
+    SH["shared/contract.ts"]
+
+    CAPI -->|"HTTPS /api/v1 + Bearer token"| MW
+    M --> DB
+    SH -.-> CAPI
+    SH -.-> C
 ```
 
-## Setup
+Four rules hold this shape in place, and ESLint fails the build on three of
+them:
+
+- **Dependencies flow one way.** `routes → controllers → services → models`.
+  A cross-layer import is a lint error, not a review comment.
+- **Controllers never touch the database, and never catch.** Express 5
+  forwards a throw to `src/middleware/errorHandler.ts`, the only place a
+  failure becomes an HTTP response.
+- **The contract is authoritative.** `docs/openapi.yaml` is edited before the
+  code, and `shared/contract.ts` is the single declaration of every shape that
+  crosses the wire — imported by the server and the client alike.
+- **Identity comes from the token.** A `userId` in a body is a claim; the
+  signature is what the server trusts.
+
+## Getting started
+
+Two supported paths. Docker gives you the production arrangement; the Node
+path gives you reload and the test runners.
+
+### Option A — Docker (the whole stack)
+
+Requires Docker 24+ with Compose v2.
 
 ```bash
+cp .env-example .env                    # then set JWT_SECRET in it
+openssl rand -hex 32                    # a value to paste there
+
+docker compose up --build               # API + MongoDB
+docker compose run --rm seed            # load the resource catalogue, once
+```
+
+Open <http://localhost:3000>. The container serves the React app at `/` and
+the API under `/api/v1`; `docker compose down -v` removes the database volume
+with it.
+
+Compose will refuse to start without `JWT_SECRET`, by design: nothing in the
+repository carries a default secret.
+
+### Option B — Node (development)
+
+Requires Node.js >= 24.21.0 and npm >= 11.19.1, the versions `package.json`
+declares in `engines`.
+
+```bash
+# MongoDB, if you do not already have one
+docker run -d --name campushub-mongo -p 27017:27017 \
+  -v campushub-mongo-data:/data/db mongo:8
+
 npm ci
 cp .env-example .env   # optional in development; JWT_SECRET is required in production
 npm run seed           # loads the resource catalogue; required before booking
-npm run dev
+npm run dev            # API on http://localhost:3000
+
+cd client && npm ci && npm run dev      # UI on http://localhost:5173
 ```
 
-The server listens on <http://localhost:3000> and mounts every route under
-`/api/v1`. It will not start if the database is unreachable.
+The Vite dev server proxies `/api` to port 3000, so the two halves behave as
+one origin. The API will not start if the database is unreachable.
+
+## Environment variables
+
+Read and validated once, in `src/config/env.ts`; no other module touches
+`process.env`. Copy `.env-example` to `.env` — `.env` is never committed.
+
+| Variable           | Required              | Default                               | Notes                                                                                                  |
+| ------------------ | --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `NODE_ENV`         | no                    | `development`                         | One of `development`, `test`, `production`; anything else fails at startup.                            |
+| `PORT`             | no                    | `3000`                                | 1–65535.                                                                                               |
+| `MONGODB_URI`      | no                    | `mongodb://127.0.0.1:27017/campushub` | Must start `mongodb://` or `mongodb+srv://`. Atlas connection strings work.                            |
+| `JWT_SECRET`       | **yes in production** | random per process otherwise          | At least 32 characters: `openssl rand -hex 32`. A random dev key means tokens stop working on restart. |
+| `CLIENT_DIST_DIR`  | no                    | `client/dist`                         | Where the built UI is served from; resolved against the working directory.                             |
+| `API_PROXY_TARGET` | no (client dev only)  | `http://localhost:3000`               | Overrides the Vite dev proxy; the end-to-end run uses it.                                              |
+
+Secrets never reach the image or the repository: the Dockerfile copies no
+`.env`, `.dockerignore` excludes it, and Compose reads `JWT_SECRET` from your
+environment.
+
+## Deployment
+
+The image is self-contained — API plus built client — so any host that runs a
+container and hands it `MONGODB_URI` and `JWT_SECRET` will serve the whole
+application on one URL.
+
+`render.yaml` describes that service for [Render](https://render.com): a free
+Docker web service with a health check on `/api/v1/health`. The database is a
+free MongoDB Atlas M0 cluster. Step-by-step instructions, including what to
+paste where, are in [`docs/deployment.md`](docs/deployment.md).
+
+The repository is not deployed at the time of writing; the table at the top of
+this file carries the URLs once it is.
 
 ## Scripts
 
-| Script                  | Purpose                                        |
-| ----------------------- | ---------------------------------------------- |
-| `npm run dev`           | Start with reload (Node runs the TS sources)   |
-| `npm run seed`          | Reset the resource catalogue in MongoDB        |
-| `npm run build`         | Compile `src/` to `dist/`                      |
-| `npm start`             | Run the compiled build                         |
-| `npm run typecheck`     | `tsc --noEmit`                                 |
-| `npm run lint`          | ESLint, including the architectural boundaries |
-| `npm run format:check`  | Prettier check (`npm run format` to write)     |
-| `npm test`              | Jest suites against an in-memory MongoDB       |
-| `npm run test:coverage` | The same suites plus the coverage report       |
-| `npm run test:e2e`      | Playwright journeys; starts its own stack      |
-| `npm run test:e2e:ui`   | The same journeys in the Playwright inspector  |
+| Script                         | Purpose                                          |
+| ------------------------------ | ------------------------------------------------ |
+| `npm run dev`                  | Start with reload (Node runs the TS sources)     |
+| `npm run seed`                 | Reset the resource catalogue in MongoDB          |
+| `npm run build`                | Compile `src/` to `dist/`                        |
+| `npm start`                    | Run the compiled build                           |
+| `npm run typecheck`            | `tsc --noEmit`                                   |
+| `npm run lint`                 | ESLint, including the architectural boundaries   |
+| `npm run format:check`         | Prettier check (`npm run format` to write)       |
+| `npm test`                     | Jest suites against an in-memory MongoDB         |
+| `npm run test:coverage`        | The same suites plus the coverage report         |
+| `npm run test:e2e`             | Playwright journeys; starts its own stack        |
+| `npm run test:e2e:ui`          | The same journeys in the Playwright inspector    |
+| `docker compose up`            | API and MongoDB, as they run in production       |
+| `docker compose run --rm seed` | Load the catalogue into the container's database |
 
 ## Endpoints
 
@@ -383,5 +505,16 @@ output, lockfiles, coverage, logs, source maps and `.env`. Claude Code does not
 read that file, so `.claude/settings.json` denies the same paths. Both have to
 be updated when a new generated directory appears.
 
-`docs/lab6-refactor-audit.md` records the refactoring pass over Labs 1–5: what
-was duplicated, what was removed, and how it was verified.
+## Documentation
+
+| Document                                                               | What it holds                                                          |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [`AGENTS.md`](AGENTS.md)                                               | The governing rules for any agent working here; `CLAUDE.md` imports it |
+| [`docs/openapi.yaml`](docs/openapi.yaml)                               | The authoritative API contract                                         |
+| [`docs/prompt-trajectory-report.md`](docs/prompt-trajectory-report.md) | How the context rules evolved, and what the steering cost              |
+| [`docs/security-audit.md`](docs/security-audit.md)                     | Threat model, ten findings, nine residual risks                        |
+| [`docs/security-scan-results.md`](docs/security-scan-results.md)       | Raw dependency and static-analysis output                              |
+| [`docs/deployment.md`](docs/deployment.md)                             | Atlas and Render, step by step                                         |
+| [`docs/screencast-script.md`](docs/screencast-script.md)               | The five-minute walkthrough, timed                                     |
+| [`docs/lab4-steering-log.md`](docs/lab4-steering-log.md)               | Three incidents from the reservation engine, and the corrections       |
+| [`docs/lab6-refactor-audit.md`](docs/lab6-refactor-audit.md)           | What Labs 1–5 duplicated, what was removed, how it was verified        |
