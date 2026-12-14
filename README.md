@@ -16,11 +16,14 @@ it cost, is audited in
 
 ## Live system
 
-| What            | Where                                 |
-| --------------- | ------------------------------------- |
-| Application     | _not deployed — see Deployment below_ |
-| API health      | _not deployed_                        |
-| Screencast (5m) | _link pending_                        |
+| What            | Where                                                     |
+| --------------- | --------------------------------------------------------- |
+| Application     | https://campushub-backend-f09k.onrender.com               |
+| API health      | https://campushub-backend-f09k.onrender.com/api/v1/health |
+| Screencast (5m) | _link pending_                                            |
+
+The service runs on Render's free plan, which sleeps after fifteen minutes
+without traffic. The first request after a sleep takes thirty to sixty seconds.
 
 ## Architecture
 
@@ -147,8 +150,9 @@ Docker web service with a health check on `/api/v1/health`. The database is a
 free MongoDB Atlas M0 cluster. Step-by-step instructions, including what to
 paste where, are in [`docs/deployment.md`](docs/deployment.md).
 
-The repository is not deployed at the time of writing; the table at the top of
-this file carries the URLs once it is.
+The deployed instance is at https://campushub-backend-f09k.onrender.com, with
+its MongoDB Atlas cluster behind it. The table at the top of this file carries
+both URLs.
 
 ## Scripts
 
