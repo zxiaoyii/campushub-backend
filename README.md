@@ -16,11 +16,11 @@ it cost, is audited in
 
 ## Live system
 
-| What            | Where                                                     |
-| --------------- | --------------------------------------------------------- |
-| Application     | https://campushub-backend-f09k.onrender.com               |
-| API health      | https://campushub-backend-f09k.onrender.com/api/v1/health |
-| Screencast (5m) | _link pending_                                            |
+| What            | Where                                                                                                                                                                                                                                                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Application     | https://campushub-backend-f09k.onrender.com                                                                                                                                                                                                                                                                                                                |
+| API health      | https://campushub-backend-f09k.onrender.com/api/v1/health                                                                                                                                                                                                                                                                                                  |
+| Screencast (5m) | [Watch the walkthrough](https://northeastern-my.sharepoint.com/:v:/g/personal/zhuang_xia_northeastern_edu/IQCtsvXVxJeCTZ0WZwJbmEVlAR5fe4-8bz6noqZsUA0mkcA?e=fGVgsn&nav=eyJyZWZlcnJhbEluZm8iOnsicmVmZXJyYWxBcHAiOiJTdHJlYW1XZWJBcHAiLCJyZWZlcnJhbFZpZXciOiJTaGFyZURpYWxvZy1MaW5rIiwicmVmZXJyYWxBcHBQbGF0Zm9ybSI6IldlYiIsInJlZmVycmFsTW9kZSI6InZpZXcifX0%3D) |
 
 The service runs on Render's free plan, which sleeps after fifteen minutes
 without traffic. The first request after a sleep takes thirty to sixty seconds.
