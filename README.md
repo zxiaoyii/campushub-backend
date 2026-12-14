@@ -519,6 +519,5 @@ be updated when a new generated directory appears.
 | [`docs/security-audit.md`](docs/security-audit.md)                     | Threat model, ten findings, nine residual risks                        |
 | [`docs/security-scan-results.md`](docs/security-scan-results.md)       | Raw dependency and static-analysis output                              |
 | [`docs/deployment.md`](docs/deployment.md)                             | Atlas and Render, step by step                                         |
-| [`docs/screencast-script.md`](docs/screencast-script.md)               | The five-minute walkthrough, timed                                     |
 | [`docs/lab4-steering-log.md`](docs/lab4-steering-log.md)               | Three incidents from the reservation engine, and the corrections       |
 | [`docs/lab6-refactor-audit.md`](docs/lab6-refactor-audit.md)           | What Labs 1–5 duplicated, what was removed, how it was verified        |
