@@ -7,9 +7,10 @@ with the timer and then record.
 
 Have these open and ready, in this order:
 
-1. **Browser tab 1** — the running application. The deployed URL if there is
-   one; otherwise `http://localhost:3000` with `docker compose up` already
-   running. Open it a minute early so a sleeping free instance has woken.
+1. **Browser tab 1** — the deployed application at
+   https://campushub-backend-f09k.onrender.com. Open it a minute early: the
+   free instance sleeps after fifteen minutes and takes thirty to sixty
+   seconds to wake. Wait until the resource list has loaded before recording.
 2. **Browser tab 2** — the GitHub Actions page for this repository, filtered
    to `main`, showing green runs.
 3. **Browser tab 3** — the pull request the auto-fix agent opened (PR #1).
@@ -17,9 +18,8 @@ Have these open and ready, in this order:
    `src/middleware/auth.ts` in a second tab.
 5. **Terminal** — in the repository root, cleared, with nothing running.
 
-State which one you are demonstrating at the start if you are using the local
-container rather than a deployed URL. Do not imply a deployment that does not
-exist.
+The demo runs against the deployed instance, which the lab requires. Do not
+record the local stack for this section.
 
 ---
 
